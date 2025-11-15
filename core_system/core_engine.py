@@ -8,131 +8,21 @@ import time
 import hashlib
 import json
 import uuid
-import threading
-import copy
 from typing import Dict, Any, Optional, List, Tuple
 from dataclasses import dataclass
-from enum import Enum
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
-# Import optional system components with graceful fallback
-try:
-    from intelligence_core.mines_prediction_engine.ensemble_fusion import EnsembleFusion
-except (ImportError, AttributeError):
-    EnsembleFusion = None
-
-try:
-    from intelligence_core.mines_prediction_engine.confidence_calculator import ConfidenceCalculator
-except (ImportError, AttributeError):
-    ConfidenceCalculator = None
-
-try:
-    from strategy_system.diamond_hunter_strategy import DiamondHunterStrategy
-except (ImportError, AttributeError):
-    DiamondHunterStrategy = None
-
-try:
-    from strategy_system.kelly_criterion import KellyCriterion
-except (ImportError, AttributeError):
-    KellyCriterion = None
-
-try:
-    from data_storage.db_manager import DatabaseManager
-except (ImportError, AttributeError):
-    DatabaseManager = None
-
-try:
-    from .orchestrator import Orchestrator
-except (ImportError, AttributeError):
-    class Orchestrator:
-        def __init__(self):
-            pass
-        def register_component(self, name, component):
-            pass
-
-try:
-    from .state_machine import StateMachine, SystemState
-except (ImportError, AttributeError):
-    class SystemState(Enum):
-        INITIALIZING = "initializing"
-        READY = "ready"
-        PREDICTING = "predicting"
-        ERROR = "error"
-        SHUTDOWN = "shutdown"
-        PAUSED = "paused"
-
-    class StateMachine:
-        def __init__(self):
-            self._state = SystemState.INITIALIZING
-            self._lock = threading.RLock()
-        def transition_to(self, state):
-            with self._lock:
-                self._state = state
-        def get_current_state(self):
-            with self._lock:
-                return self._state
-
-try:
-    from .event_manager import EventManager
-except (ImportError, AttributeError):
-    class EventManager:
-        def __init__(self):
-            self.handlers = {}
-            self._lock = threading.RLock()
-        def on(self, event, handler):
-            with self._lock:
-                if event not in self.handlers:
-                    self.handlers[event] = []
-                self.handlers[event].append(handler)
-        def emit(self, event, data=None):
-            handlers = []
-            with self._lock:
-                handlers = list(self.handlers.get(event, []))
-            for handler in handlers:
-                try:
-                    handler(data)
-                except Exception:
-                    logging.getLogger(__name__).exception("Event handler failed")
-
-try:
-    from .session_manager import SessionManager, Session
-except (ImportError, AttributeError):
-    from dataclasses import dataclass
-
-    @dataclass
-    class Session:
-        id: str
-        start_time: float
-        bankroll: float = 1000.0
-
-    class SessionManager:
-        def __init__(self):
-            self.sessions: Dict[str, Session] = {}
-            self._lock = threading.RLock()
-        def create_session(self, config):
-            import uuid
-            session = Session(
-                id=str(uuid.uuid4()),
-                start_time=time.time(),
-                bankroll=config.get('bankroll', 1000.0)
-            )
-            with self._lock:
-                self.sessions[session.id] = session
-            return session
-        def get_session(self, session_id):
-            with self._lock:
-                return self.sessions.get(session_id)
-        def get_session_stats(self, session_id):
-            # Placeholder - implement real stats collection
-            return {}
-        def end_session(self, session_id):
-            with self._lock:
-                if session_id in self.sessions:
-                    del self.sessions[session_id]
-        def get_active_sessions(self):
-            with self._lock:
-                return list(self.sessions.keys())
+from intelligence_core.mines_prediction_engine.ensemble_fusion import EnsembleFusion
+from intelligence_core.mines_prediction_engine.confidence_calculator import ConfidenceCalculator
+from strategy_system.diamond_hunter_strategy import DiamondHunterStrategy
+from strategy_system.kelly_criterion import KellyCriterion
+from data_storage.db_manager import DatabaseManager
+from .orchestrator import Orchestrator
+from .state_machine import StateMachine, SystemState
+from .event_manager import EventManager
+from .cache_manager import CacheManager
+from .session_manager import SessionManager, Session
 
 @dataclass
 class EngineConfig:
@@ -142,91 +32,6 @@ class EngineConfig:
     memory_limit_mb: int = 2048
     prediction_timeout: int = 5
     debug_mode: bool = False
-
-class CacheManager:
-    """Cache manager for predictions with thread-safety and TTL support"""
-
-    def __init__(self, max_size: int = 1000):
-        self.logger = logging.getLogger(__name__)
-        self.max_size = max_size
-        self.cache: Dict[str, Dict[str, Any]] = {}
-        self.access_times: Dict[str, float] = {}
-        self.expirations: Dict[str, float] = {}
-        self._lock = threading.RLock()
-
-    def get(self, key: str) -> Optional[Dict[str, Any]]:
-        """Get value from cache (returns deep copy)"""
-        with self._lock:
-            if key not in self.cache:
-                return None
-            # Check expiration
-            exp = self.expirations.get(key)
-            if exp is not None and time.time() > exp:
-                # expired
-                self._evict_key(key)
-                return None
-            # update access time
-            self.access_times[key] = time.time()
-            # return a deepcopy so caller cannot mutate internal cache
-            return copy.deepcopy(self.cache[key])
-
-    def set(self, key: str, value: Dict[str, Any], ttl: int = 300):
-        """Set value in cache with TTL (seconds)"""
-        with self._lock:
-            if len(self.cache) >= self.max_size:
-                self._evict_oldest()
-            self.cache[key] = copy.deepcopy(value)
-            now = time.time()
-            self.access_times[key] = now
-            if ttl and ttl > 0:
-                self.expirations[key] = now + ttl
-            elif key in self.expirations:
-                del self.expirations[key]
-
-    def _evict_oldest(self):
-        """Evict the least recently accessed (LRU-like) entry"""
-        if not self.access_times:
-            return
-        oldest_key = min(self.access_times.keys(), key=lambda k: self.access_times[k])
-        self._evict_key(oldest_key)
-
-    def _evict_key(self, key: str):
-        if key in self.cache:
-            try:
-                del self.cache[key]
-            except KeyError:
-                pass
-        if key in self.access_times:
-            try:
-                del self.access_times[key]
-            except KeyError:
-                pass
-        if key in self.expirations:
-            try:
-                del self.expirations[key]
-            except KeyError:
-                pass
-
-    def size(self) -> int:
-        with self._lock:
-            # evict any expired first (lazy expiration)
-            now = time.time()
-            expired = [k for k, e in self.expirations.items() if e is not None and now > e]
-            for k in expired:
-                self._evict_key(k)
-            return len(self.cache)
-
-    def clear(self):
-        with self._lock:
-            self.cache.clear()
-            self.access_times.clear()
-            self.expirations.clear()
-
-    def save_to_disk(self):
-        self.logger.info(f"Cache saved: {len(self.cache)} entries")
-
-    def load_from_disk(self):
-        self.logger.info("Cache loaded from disk")
 
 class CoreEngine:
     """
@@ -276,11 +81,11 @@ class CoreEngine:
         try:
             self._initialize_components()
             self.logger.info("CoreEngine created successfully")
-        except Exception as e:
+        except Exception as exc:
             self.logger.exception("CoreEngine initialization failed")
-            # leave in ERROR state, but allow object creation
             self.state_machine.transition_to(SystemState.ERROR)
             self.is_initialized = False
+            raise
 
     def _parse_engine_config(self, config: Dict[str, Any]) -> EngineConfig:
         engine_cfg = config.get('engine', {}).get('core', {})
@@ -293,135 +98,76 @@ class CoreEngine:
         )
 
     def _initialize_components(self):
+        """Load and validate subsystems before entering READY state."""
         self.logger.info("Initializing core components...")
         self.state_machine.transition_to(SystemState.INITIALIZING)
 
-        # initialize each subsystems, with safe fallbacks
-        try:
-            self._init_intelligence_core()
-            self._init_database()
-            self._init_strategy_system()
-            self._register_components()
-            self._setup_event_handlers()
+        self._init_intelligence_core()
+        self._init_database()
+        self._init_strategy_system()
+        self._register_components()
+        self._setup_event_handlers()
+        self.validate(strict=True)
 
-            # final validation
-            if self.validate():
-                self.is_initialized = True
-                self.state_machine.transition_to(SystemState.READY)
-                self.logger.info("All components initialized successfully")
-            else:
-                self.is_initialized = True
-                self.state_machine.transition_to(SystemState.READY)
-                self.logger.warning("Validation reported warnings; running in degraded mode")
-
-        except Exception:
-            self.logger.exception("Error during component initialization")
-            self.state_machine.transition_to(SystemState.ERROR)
-            # keep object around in degraded mode
+        self.is_initialized = True
+        self.state_machine.transition_to(SystemState.READY)
+        self.logger.info("All components initialized successfully")
 
     def _init_intelligence_core(self):
         self.logger.info("Initializing Intelligence Core...")
+        models_cfg = self.config.get('models')
+        if not models_cfg:
+            raise RuntimeError("Missing 'models' configuration for intelligence core")
+
         try:
-            models_cfg = self.config.get('models', {})
-            if EnsembleFusion:
-                try:
-                    # Provide models config if present, else empty dict
-                    self.intelligence_core = EnsembleFusion(models_cfg)
-                    if hasattr(self.intelligence_core, 'load_all_models'):
-                        try:
-                            self.intelligence_core.load_all_models()
-                        except Exception:
-                            self.logger.exception("Non-fatal: load_all_models failed")
-                except Exception:
-                    self.logger.exception("Failed constructing EnsembleFusion; falling back to mock")
-                    self.intelligence_core = self._create_mock_intelligence_core()
-            else:
-                self.logger.warning("EnsembleFusion not available, using mock")
-                self.intelligence_core = self._create_mock_intelligence_core()
+            self.intelligence_core = EnsembleFusion(models_cfg)
+            loader = getattr(self.intelligence_core, 'load_all_models', None)
+            if callable(loader) and loader() is False:
+                raise RuntimeError("Failed to load ML models")
+            self.confidence_calculator = ConfidenceCalculator()
+        except Exception as exc:
+            raise RuntimeError("Intelligence Core initialization failed") from exc
 
-            if ConfidenceCalculator:
-                try:
-                    self.confidence_calculator = ConfidenceCalculator()
-                except Exception:
-                    self.logger.exception("Failed constructing ConfidenceCalculator; using mock")
-                    self.confidence_calculator = self._create_mock_confidence_calculator()
-            else:
-                self.logger.warning("ConfidenceCalculator not available, using mock")
-                self.confidence_calculator = self._create_mock_confidence_calculator()
-
-            self.logger.info("Intelligence Core initialized")
-        except Exception:
-            self.logger.exception("Failed to initialize Intelligence Core")
-            self.intelligence_core = self._create_mock_intelligence_core()
-            self.confidence_calculator = self._create_mock_confidence_calculator()
+        self.logger.info("Intelligence Core initialized")
 
     def _init_database(self):
         self.logger.info("Initializing Database...")
-        try:
-            db_cfg = self.config.get('database', {})
-            if DatabaseManager:
-                try:
-                    self.database_manager = DatabaseManager(db_cfg)
-                    if hasattr(self.database_manager, 'connect'):
-                        try:
-                            ok = self.database_manager.connect()
-                            if not ok:
-                                self.logger.warning("Database.connect returned False - using mock DB")
-                                self.database_manager = self._create_mock_database()
-                        except Exception:
-                            self.logger.exception("Database connect failed - using mock DB")
-                            self.database_manager = self._create_mock_database()
-                    if db_cfg.get('auto_migrate', True) and hasattr(self.database_manager, 'run_migrations'):
-                        try:
-                            self.database_manager.run_migrations()
-                        except Exception:
-                            self.logger.exception("Database migration failed (non-fatal)")
-                except Exception:
-                    self.logger.exception("Failed creating DatabaseManager; using mock")
-                    self.database_manager = self._create_mock_database()
-            else:
-                self.logger.warning("DatabaseManager not available, using mock")
-                self.database_manager = self._create_mock_database()
+        db_cfg = self.config.get('database')
+        if not db_cfg:
+            raise RuntimeError("Missing 'database' configuration")
 
-            self.logger.info("Database initialized")
-        except Exception:
-            self.logger.exception("Failed to initialize Database")
-            self.database_manager = self._create_mock_database()
+        try:
+            self.database_manager = DatabaseManager(db_cfg)
+            if not self.database_manager.connect():
+                raise RuntimeError("Database connection failed")
+            if db_cfg.get('auto_migrate', True):
+                self.database_manager.run_migrations()
+        except Exception as exc:
+            raise RuntimeError("Database initialization failed") from exc
+
+        self.logger.info("Database initialized")
 
     def _init_strategy_system(self):
         self.logger.info("Initializing Strategy System...")
-        try:
-            strat_cfg = self.config.get('strategy', {})
-            if DiamondHunterStrategy:
-                try:
-                    dh_cfg = strat_cfg.get('diamond_hunter', {})
-                    self.strategy_system = DiamondHunterStrategy(dh_cfg)
-                except Exception:
-                    self.logger.exception("Failed to construct DiamondHunterStrategy; using mock")
-                    self.strategy_system = self._create_mock_strategy()
-            else:
-                self.logger.warning("DiamondHunterStrategy not available, using mock")
-                self.strategy_system = self._create_mock_strategy()
+        strategy_cfg = self.config.get('strategy')
+        if not strategy_cfg:
+            raise RuntimeError("Missing 'strategy' configuration")
 
-            kelly_cfg = strat_cfg.get('kelly_criterion', {})
-            if kelly_cfg.get('enabled', True):
-                if KellyCriterion:
-                    try:
-                        self.kelly_criterion = KellyCriterion(kelly_cfg)
-                    except Exception:
-                        self.logger.exception("Failed to construct KellyCriterion; disabling kelly_criterion")
-                        self.kelly_criterion = None
-                else:
-                    self.logger.warning("KellyCriterion not available")
-                    self.kelly_criterion = None
+        try:
+            diamond_cfg = strategy_cfg.get('diamond_hunter')
+            if not diamond_cfg:
+                raise RuntimeError("Missing 'strategy.diamond_hunter' configuration")
+            self.strategy_system = DiamondHunterStrategy(diamond_cfg)
+
+            kelly_cfg = strategy_cfg.get('kelly_criterion', {})
+            if kelly_cfg.get('enabled', False):
+                self.kelly_criterion = KellyCriterion(kelly_cfg)
             else:
                 self.kelly_criterion = None
+        except Exception as exc:
+            raise RuntimeError("Strategy system initialization failed") from exc
 
-            self.logger.info("Strategy System initialized")
-        except Exception:
-            self.logger.exception("Failed to initialize Strategy System")
-            self.strategy_system = self._create_mock_strategy()
-            self.kelly_criterion = None
+        self.logger.info("Strategy System initialized")
 
     def _register_components(self):
         try:
@@ -450,44 +196,32 @@ class CoreEngine:
         self.logger.debug(f"Starting prediction {prediction_id}")
 
         try:
-            # Validate inputs
+            if not self.intelligence_core or not hasattr(self.intelligence_core, 'predict'):
+                raise RuntimeError('Intelligence core not initialized')
+            if not self.confidence_calculator:
+                raise RuntimeError('Confidence calculator not initialized')
+            if not self.strategy_system:
+                raise RuntimeError('Strategy system not initialized')
+
             if not self._validate_board_state(board_state):
-                raise ValueError("Invalid board state")
-
+                raise ValueError('Invalid board state')
             if not self._validate_context(context):
-                raise ValueError("Invalid context")
+                raise ValueError('Invalid context')
 
-            # Generate cache key and check cache
             cache_key = self._generate_cache_key(board_state, context)
             cached_result = self.cache_manager.get(cache_key)
             if cached_result:
                 self.metrics['cache_hits'] += 1
-                self.logger.debug(f"Cache hit for prediction {prediction_id}")
                 cached_result['metadata']['from_cache'] = True
                 return cached_result
-
             self.metrics['cache_misses'] += 1
 
             self.state_machine.transition_to(SystemState.PREDICTING)
-
-            # Run ML ensemble prediction
-            if self.intelligence_core and hasattr(self.intelligence_core, 'predict'):
-                try:
-                    ml_predictions = self.intelligence_core.predict(board_state, context)
-                except Exception:
-                    self.logger.exception("Intelligence core prediction failed; using mock output")
-                    ml_predictions = self._create_mock_intelligence_core().predict(board_state, context)
-            else:
-                self.logger.warning("Intelligence core missing or not callable; using mock")
-                ml_predictions = self._create_mock_intelligence_core().predict(board_state, context)
-
-            # Normalize / ensure ensemble_probabilities present and array-like
-            raw_probs = ml_predictions.get('ensemble_probabilities', None)
+            ml_predictions = self.intelligence_core.predict(board_state, context)
+            raw_probs = ml_predictions.get('ensemble_probabilities')
             if raw_probs is None:
-                # fallback
-                raw_probs = np.ones(25) / 25.0
+                raise RuntimeError("Prediction payload missing 'ensemble_probabilities'")
             raw_probs = np.asarray(raw_probs).astype(float).reshape(-1)
-            # if not length 25, try to pad or trim
             if raw_probs.size != 25:
                 if raw_probs.size < 25:
                     padded = np.ones(25) * (raw_probs.mean() if raw_probs.size > 0 else 0.04)
@@ -496,32 +230,19 @@ class CoreEngine:
                 else:
                     raw_probs = raw_probs[:25]
 
-            # Calculate confidence
-            if self.confidence_calculator and hasattr(self.confidence_calculator, 'calculate'):
-                try:
-                    confidence_data = self.confidence_calculator.calculate(
-                        ml_predictions,
-                        context,
-                        self._get_historical_accuracy()
-                    )
-                except Exception:
-                    self.logger.exception("Confidence calculation failed; using default")
-                    confidence_data = self._create_mock_confidence_calculator().calculate(ml_predictions, context, self._get_historical_accuracy())
-            else:
-                self.logger.warning("Confidence calculator missing; using mock")
-                confidence_data = self._create_mock_confidence_calculator().calculate(ml_predictions, context, self._get_historical_accuracy())
+            confidence_data = self.confidence_calculator.calculate(
+                ml_predictions,
+                context,
+                self._get_historical_accuracy()
+            )
 
-            # Apply strategy filters
             strategy_recommendations = self._apply_strategy_filters(
                 {'ensemble_probabilities': raw_probs, **ml_predictions},
                 confidence_data,
                 context
             )
-
-            # Expected value
             expected_value = self._calculate_expected_value(strategy_recommendations, context)
 
-            # Build final prediction result ensuring serializable types
             ml_predictions_serial = dict(ml_predictions)
             ml_predictions_serial['ensemble_probabilities'] = raw_probs.tolist()
 
@@ -534,19 +255,10 @@ class CoreEngine:
                 start_time
             )
 
-            # Cache result
             self.cache_manager.set(cache_key, prediction, ttl=self.engine_config.prediction_timeout or 300)
-
-            # Save to database (make serializable first)
             self._save_prediction_to_db(prediction, board_state, context)
-
-            # Update metrics
             self._update_metrics(prediction)
-
-            # Fire event
             self.event_manager.emit('prediction_made', prediction)
-
-            # Return to ready state
             self.state_machine.transition_to(SystemState.READY)
 
             self.logger.info(
@@ -554,17 +266,16 @@ class CoreEngine:
                 f"confidence={confidence_data.get('overall_confidence', 0.0):.2%}, "
                 f"latency={prediction['metadata']['latency_ms']:.1f}ms"
             )
-
             return prediction
 
-        except Exception as e:
+        except Exception as exc:
             self.logger.exception(f"Prediction {prediction_id} failed")
             self.metrics['total_errors'] += 1
             self.state_machine.transition_to(SystemState.ERROR)
             return {
                 'prediction_id': prediction_id,
                 'success': False,
-                'error': str(e),
+                'error': str(exc),
                 'confidence': 0.0,
                 'recommended_cells': [],
                 'cell_probabilities': [0.0] * 25,
@@ -619,29 +330,24 @@ class CoreEngine:
         confidence_data: Dict[str, Any],
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
+        if not self.strategy_system:
+            raise RuntimeError('Strategy system not initialized')
+
         cell_probabilities = np.asarray(ml_predictions.get('ensemble_probabilities', np.ones(25) / 25.0)).astype(float).reshape(-1)
-        # get base recommendations if present
         base_recommendations = ml_predictions.get('recommended_cells', [])
 
-        # Strategy filtering
-        try:
-            strategy_filtered = self.strategy_system.filter_predictions(cell_probabilities, context) if self.strategy_system and hasattr(self.strategy_system, 'filter_predictions') else self._create_mock_strategy().filter_predictions(cell_probabilities, context)
-        except Exception:
-            self.logger.exception("Strategy filtering failed; using mock filter result")
-            strategy_filtered = self._create_mock_strategy().filter_predictions(cell_probabilities, context)
+        strategy_filtered = self.strategy_system.filter_predictions(cell_probabilities, context)
 
-        # Kelly / bet size
         try:
             overall_conf = float(confidence_data.get('overall_confidence', 0.0))
         except Exception:
             overall_conf = 0.0
 
         min_bet = self.config.get('strategy', {}).get('min_bet', 1)
-
         bet_size = min_bet
         if self.kelly_criterion and overall_conf > 0.6:
             try:
-                odds = self.strategy_system.get_current_odds(context) if (self.strategy_system and hasattr(self.strategy_system, 'get_current_odds')) else 2.5
+                odds = self.strategy_system.get_current_odds(context)
                 bet_size = self.kelly_criterion.calculate_bet_size(
                     win_probability=overall_conf,
                     odds=odds,
@@ -652,7 +358,7 @@ class CoreEngine:
                 bet_size = min_bet
 
         return {
-            'recommended_cells': strategy_filtered.get('cells', []),
+            'recommended_cells': strategy_filtered.get('cells', base_recommendations),
             'bet_size': float(bet_size),
             'strategy_confidence': float(strategy_filtered.get('confidence', 0.0)),
             'risk_level': strategy_filtered.get('risk_level', 'medium'),
@@ -835,38 +541,39 @@ class CoreEngine:
             return {}
         return self.session_manager.get_session_stats(self.current_session.id)
 
-    def validate(self) -> bool:
-        try:
-            validations = {
-                'intelligence_core': self.intelligence_core is not None,
-                'database': self.database_manager is not None,
-                'strategy': self.strategy_system is not None,
-                'cache': self.cache_manager is not None,
-                'sessions': self.session_manager is not None,
-            }
-            for component, is_valid in validations.items():
-                if not is_valid:
-                    self.logger.warning(f"Validation warning: {component} not initialized")
-
-            # optional checks
-            try:
-                if self.intelligence_core and hasattr(self.intelligence_core, 'models_loaded'):
-                    if not self.intelligence_core.models_loaded():
-                        self.logger.warning("ML models not loaded")
-            except Exception:
-                self.logger.exception("Error checking models_loaded")
-
-            try:
-                if self.database_manager and hasattr(self.database_manager, 'is_connected'):
-                    if not self.database_manager.is_connected():
-                        self.logger.warning("Database not connected")
-            except Exception:
-                self.logger.exception("Error checking database connection")
-
-            return True
-        except Exception:
-            self.logger.exception("Validation failed unexpectedly")
+    def validate(self, strict: bool = True) -> bool:
+        validations = {
+            'intelligence_core': self.intelligence_core is not None,
+            'database_manager': self.database_manager is not None,
+            'strategy_system': self.strategy_system is not None,
+            'cache_manager': self.cache_manager is not None,
+            'session_manager': self.session_manager is not None,
+        }
+        failures = [name for name, ok in validations.items() if not ok]
+        if failures:
+            message = f"Missing required components: {', '.join(failures)}"
+            if strict:
+                raise RuntimeError(message)
+            self.logger.error(message)
             return False
+
+        if self.intelligence_core and hasattr(self.intelligence_core, 'models_loaded'):
+            if not self.intelligence_core.models_loaded():
+                message = 'ML models not loaded'
+                if strict:
+                    raise RuntimeError(message)
+                self.logger.error(message)
+                return False
+
+        if self.database_manager and hasattr(self.database_manager, 'is_connected'):
+            if not self.database_manager.is_connected():
+                message = 'Database not connected'
+                if strict:
+                    raise RuntimeError(message)
+                self.logger.error(message)
+                return False
+
+        return True
 
     def get_system_info(self) -> Dict[str, Any]:
         uptime = time.time() - self.start_time
@@ -957,225 +664,6 @@ class CoreEngine:
             self.metrics['total_errors'] += 1
         except Exception:
             pass
-
-    # Mock implementations
-    def _create_mock_intelligence_core(self):
-        class MockIntelligenceCore:
-            def predict(self, board_state, context):
-                return {
-                    'ensemble_probabilities': (np.random.rand(25) * 0.3 + 0.5).tolist(),
-                    'models_used': ['mock'],
-                    'model_agreement': 0.80,
-                    'fusion_method': 'mock',
-                }
-            def models_loaded(self):
-                return True
-            def get_loaded_models(self):
-                return ['mock_model']
-            def load_all_models(self):
-                return True
-            def unload_all_models(self):
-                pass
-        return MockIntelligenceCore()
-
-    def _create_mock_confidence_calculator(self):
-        class MockConfidenceCalculator:
-            def calculate(self, ml_predictions, context, historical_accuracy):
-                return {
-                    'overall_confidence': 0.75,
-                    'prediction_confidence': 0.75,
-                    'model_consensus': 0.80,
-                    'historical_factor': 1.0,
-                }
-        return MockConfidenceCalculator()
-
-    def _create_mock_database(self):
-        class MockDatabaseManager:
-            def connect(self):
-                return True
-            def is_connected(self):
-                return True
-            def run_migrations(self):
-                pass
-            def save_prediction(self, *args, **kwargs):
-                pass
-            def create_session(self, session):
-                pass
-            def update_session(self, session_id, data):
-                pass
-            def close(self):
-                pass
-            def get_recent_predictions(self, limit):
-                return []
-        return MockDatabaseManager()
-
-    def _create_mock_strategy(self):
-        class MockStrategy:
-            def initialize_session(self, bankroll, risk_profile):
-                pass
-            def filter_predictions(self, probabilities, context):
-                probs = np.asarray(probabilities)
-                top_indices = np.argsort(probs)[::-1][:5]
-                return {
-                    'cells': top_indices.tolist(),
-                    'confidence': float(min(1.0, probs[top_indices].mean() if probs.size > 0 else 0.75)),
-                    'risk_level': 'medium',
-                }
-            def get_current_odds(self, context):
-                return 2.5
-        return MockStrategy()
-
-    # Additional helpers
-
-    def get_prediction_history(self, limit: int = 100) -> List[Dict[str, Any]]:
-        try:
-            if self.database_manager and hasattr(self.database_manager, 'get_recent_predictions'):
-                return self.database_manager.get_recent_predictions(limit)
-            return []
-        except Exception:
-            self.logger.exception("Failed to get prediction history")
-            return []
-
-    def get_performance_stats(self) -> Dict[str, Any]:
-        uptime = time.time() - self.start_time
-        try:
-            total_predictions = self.metrics.get('total_predictions', 0)
-            return {
-                'uptime_seconds': uptime,
-                'uptime_formatted': self._format_uptime(uptime),
-                'total_predictions': total_predictions,
-                'predictions_per_minute': (total_predictions / max(1, uptime / 60)),
-                'cache_stats': {
-                    'hits': self.metrics.get('cache_hits', 0),
-                    'misses': self.metrics.get('cache_misses', 0),
-                    'hit_rate': (self.metrics.get('cache_hits', 0) / max(1, (self.metrics.get('cache_hits', 0) + self.metrics.get('cache_misses', 0)))),
-                    'current_size': self.cache_manager.size(),
-                    'max_size': self.cache_manager.max_size,
-                },
-                'latency_stats': {
-                    'avg_ms': self.metrics.get('avg_latency_ms', 0.0),
-                    'total_time_seconds': (self.metrics.get('total_predictions', 0) * self.metrics.get('avg_latency_ms', 0.0) / 1000),
-                },
-                'error_stats': {
-                    'total_errors': self.metrics.get('total_errors', 0),
-                    'error_rate': (self.metrics.get('total_errors', 0) / max(1, self.metrics.get('total_predictions', 0))),
-                }
-            }
-        except Exception:
-            self.logger.exception("Failed to compute performance stats")
-            return {}
-
-    def _format_uptime(self, seconds: float) -> str:
-        hours, remainder = divmod(int(seconds), 3600)
-        minutes, seconds = divmod(remainder, 60)
-        return f"{hours}h {minutes}m {seconds}s"
-
-    def clear_cache(self):
-        self.cache_manager.clear()
-        self.logger.info("Cache cleared")
-
-    def reload_models(self):
-        self.logger.info("Reloading ML models...")
-        try:
-            if self.intelligence_core and hasattr(self.intelligence_core, 'unload_all_models'):
-                self.intelligence_core.unload_all_models()
-            if self.intelligence_core and hasattr(self.intelligence_core, 'load_all_models'):
-                self.intelligence_core.load_all_models()
-            self.logger.info("ML models reloaded successfully")
-            return True
-        except Exception:
-            self.logger.exception("Failed to reload models")
-            return False
-
-    def update_config(self, new_config: Dict[str, Any]):
-        self.logger.info("Updating configuration...")
-        try:
-            if not isinstance(new_config, dict):
-                return
-            self.config.update(new_config)
-            self.engine_config = self._parse_engine_config(self.config)
-            # If needed, propagate config to subcomponents here (not implemented)
-            self.logger.info("Configuration updated")
-        except Exception:
-            self.logger.exception("Failed to update configuration")
-
-    def export_session_data(self, session_id: str, output_path: str) -> bool:
-        try:
-            stats = self.session_manager.get_session_stats(session_id)
-            with open(output_path, 'w') as f:
-                json.dump(self._to_serializable(stats), f, indent=2)
-            self.logger.info(f"Session data exported to {output_path}")
-            return True
-        except Exception:
-            self.logger.exception("Failed to export session data")
-            return False
-
-    def import_session_data(self, input_path: str) -> Optional[str]:
-        try:
-            with open(input_path, 'r') as f:
-                session_data = json.load(f)
-            session = self.session_manager.create_session(session_data)
-            self.logger.info(f"Session data imported: {session.id}")
-            return session.id
-        except Exception:
-            self.logger.exception("Failed to import session data")
-            return None
-
-    def health_check(self) -> Dict[str, Any]:
-        health = {'status': 'healthy', 'timestamp': time.time(), 'checks': {}}
-        health['checks']['engine_initialized'] = {'status': 'pass' if self.is_initialized else 'fail', 'message': 'Engine is initialized' if self.is_initialized else 'Engine not initialized'}
-        health['checks']['intelligence_core'] = {'status': 'pass' if self.intelligence_core else 'fail', 'message': 'Intelligence core available' if self.intelligence_core else 'Intelligence core missing'}
-        try:
-            db_connected = (self.database_manager and hasattr(self.database_manager, 'is_connected') and self.database_manager.is_connected())
-        except Exception:
-            db_connected = False
-        health['checks']['database'] = {'status': 'pass' if db_connected else 'fail', 'message': 'Database connected' if db_connected else 'Database not connected'}
-        health['checks']['strategy_system'] = {'status': 'pass' if self.strategy_system else 'fail', 'message': 'Strategy system available' if self.strategy_system else 'Strategy system missing'}
-        health['checks']['cache'] = {'status': 'pass', 'message': f"Cache size: {self.cache_manager.size()}/{self.cache_manager.max_size}"}
-        failed_checks = sum(1 for check in health['checks'].values() if check['status'] == 'fail')
-        if failed_checks > 0:
-            health['status'] = 'degraded' if failed_checks < 3 else 'unhealthy'
-        return health
-
-    def reset_metrics(self):
-        self.metrics = {
-            'total_predictions': 0,
-            'cache_hits': 0,
-            'cache_misses': 0,
-            'avg_latency_ms': 0.0,
-            'total_errors': 0,
-            'uptime_seconds': 0.0,
-        }
-        self.start_time = time.time()
-        self.logger.info("Metrics reset")
-
-    def pause(self):
-        self.is_running = False
-        self.state_machine.transition_to(SystemState.PAUSED)
-        self.logger.info("Engine paused")
-
-    def resume(self):
-        self.is_running = True
-        self.state_machine.transition_to(SystemState.READY)
-        self.logger.info("Engine resumed")
-
-    def get_active_sessions(self) -> List[str]:
-        return self.session_manager.get_active_sessions()
-
-    def switch_session(self, session_id: str) -> bool:
-        try:
-            session = self.session_manager.get_session(session_id)
-            if session:
-                self.current_session = session
-                self.logger.info(f"Switched to session: {session_id}")
-                return True
-            else:
-                self.logger.warning(f"Session not found: {session_id}")
-                return False
-        except Exception:
-            self.logger.exception("Failed to switch session")
-            return False
-
 
 # Module-level functions
 def create_engine(config: Dict[str, Any]) -> CoreEngine:
