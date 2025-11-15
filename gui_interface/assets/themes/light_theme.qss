@@ -1,0 +1,12 @@
+/* Light Theme for Emon Intelligence Core
+ * File #21
+ * TODO: Implement light theme styles according to README specifications
+ */
+
+/* Main application styling */
+QMainWindow {
+    background-color: #ffffff;
+    color: #000000;
+}
+
+/* TODO: Add more styling rules */

@@ -1,0 +1,12 @@
+/* Dark Theme for Emon Intelligence Core
+ * File #20
+ * TODO: Implement dark theme styles according to README specifications
+ */
+
+/* Main application styling */
+QMainWindow {
+    background-color: #1e1e1e;
+    color: #ffffff;
+}
+
+/* TODO: Add more styling rules */

@@ -1,0 +1,290 @@
+# Emon Intelligence Core Configuration
+# Version: 1.0.0
+# DO NOT MODIFY WITHOUT UNDERSTANDING IMPACT
+
+# Engine Configuration
+engine:
+  version: "1.0.0"
+  name: "Emon Intelligence Core"
+  
+  # Core settings
+  core:
+    max_threads: 8
+    memory_limit_mb: 2048
+    cache_enabled: true
+    debug_mode: false
+    
+  # Prediction settings
+  prediction:
+    max_recommendations: 5
+    confidence_threshold: 0.75
+    min_confidence: 0.60
+    timeout_seconds: 5
+    batch_size: 32
+    
+  # Session settings
+  session:
+    auto_save: true
+    save_interval_seconds: 60
+    max_session_hours: 24
+    backup_enabled: true
+
+# Machine Learning Models
+models:
+  # GPU settings
+  use_gpu: true
+  gpu_device: 0
+  mixed_precision: true
+  
+  # Model paths
+  model_directory: "models/trained/"
+  checkpoint_directory: "models/checkpoints/"
+  
+  # Ensemble configuration
+  ensemble:
+    enabled: true
+    strategy: "weighted"  # weighted|soft|stacking
+    
+    # Individual model weights
+    weights:
+      dnn: 0.25
+      lstm: 0.30
+      transformer: 0.35
+      gradient_boosting: 0.05
+      random_forest: 0.05
+    
+    # Model-specific settings
+    dnn:
+      hidden_layers: [512, 256, 128, 64]
+      dropout: 0.3
+      activation: "relu"
+      
+    lstm:
+      hidden_size: 128
+      num_layers: 3
+      bidirectional: true
+      
+    transformer:
+      d_model: 128
+      n_heads: 8
+      n_layers: 4
+      
+  # Training settings
+  training:
+    batch_size: 64
+    learning_rate: 0.001
+    epochs: 100
+    early_stopping_patience: 10
+    validation_split: 0.2
+
+# Database Configuration
+database:
+  # Connection settings
+  type: "sqlite"  # sqlite|postgresql
+  
+  # SQLite settings
+  sqlite:
+    path: "data/emon_intelligence.db"
+    timeout: 30
+    check_same_thread: false
+    
+  # PostgreSQL settings (if used)
+  postgresql:
+    host: "localhost"
+    port: 5432
+    database: "emon_intelligence"
+    username: "emon_user"
+    password: "secure_password"
+    pool_size: 10
+    
+  # General settings
+  auto_migrate: true
+  backup_enabled: true
+  backup_interval_hours: 6
+
+# Strategy Configuration
+strategy:
+  # Initial settings
+  initial_bankroll: 1000.0
+  min_bet: 1.0
+  max_bet: 100.0
+  
+  # Kelly Criterion
+  kelly_criterion:
+    enabled: true
+    fraction: 0.25
+    max_fraction: 0.50
+    
+  # Martingale (use with caution)
+  martingale:
+    enabled: false
+    multiplier: 2.0
+    max_losses: 5
+    
+  # Risk management
+  risk:
+    stop_loss_percent: 20.0
+    take_profit_percent: 50.0
+    max_daily_loss: 200.0
+    emergency_stop: true
+    
+  # Diamond Hunter specific
+  diamond_hunter:
+    min_diamonds: 3
+    max_diamonds: 24
+    preferred_diamonds: 12
+    
+# GUI Configuration
+gui:
+  # Theme settings
+  theme: "dark"  # dark|light|auto
+  theme_file: "gui_interface/assets/themes/dark_theme.qss"
+  
+  # Window settings
+  window:
+    width: 1400
+    height: 900
+    min_width: 1200
+    min_height: 700
+    start_maximized: false
+    
+  # Display settings
+  display:
+    fps: 60
+    vsync: true
+    antialiasing: true
+    high_dpi_scaling: true
+    
+  # Chart settings
+  charts:
+    update_interval_ms: 1000
+    max_data_points: 100
+    show_grid: true
+    animate: true
+    
+  # Notifications
+  notifications:
+    enabled: true
+    sound_enabled: true
+    position: "bottom-right"
+    duration_ms: 3000
+
+# Vision System
+vision:
+  # Screen capture
+  capture:
+    method: "mss"  # mss|pyautogui|win32
+    region_detection: "auto"
+    fps_limit: 10
+    
+  # OCR settings
+  ocr:
+    enabled: true
+    language: "eng"
+    confidence_threshold: 0.8
+    
+  # Pattern matching
+  pattern:
+    template_matching_threshold: 0.85
+    use_color_matching: true
+
+# Stealth System
+stealth:
+  enabled: true
+  
+  # Timing randomization
+  timing:
+    min_delay_ms: 500
+    max_delay_ms: 2000
+    human_variance: 0.3
+    
+  # Pattern masking
+  pattern:
+    randomize_order: true
+    vary_timing: true
+    simulate_mistakes: false
+    mistake_rate: 0.02
+    
+  # Browser fingerprint
+  fingerprint:
+    randomize_user_agent: true
+    rotate_proxies: false
+
+# Cache Configuration
+cache:
+  # General settings
+  enabled: true
+  type: "memory"  # memory|redis
+  
+  # Memory cache
+  memory:
+    max_size: 1000
+    ttl_seconds: 300
+    
+  # Redis cache (if used)
+  redis:
+    host: "localhost"
+    port: 6379
+    db: 0
+    password: null
+    
+  # Persistence
+  persistence:
+    enabled: true
+    path: "cache/predictions/"
+    compress: true
+
+# Logging Configuration
+logging:
+  # General settings
+  level: "INFO"  # DEBUG|INFO|WARNING|ERROR|CRITICAL
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # File logging
+  file:
+    enabled: true
+    path: "logs/emon_intelligence.log"
+    max_size_mb: 100
+    backup_count: 10
+    
+  # Console logging
+  console:
+    enabled: true
+    colorize: true
+    
+  # Performance logging
+  performance:
+    enabled: true
+    log_predictions: true
+    log_latency: true
+
+# Performance Optimization
+performance:
+  # Parallel processing
+  parallel:
+    enabled: true
+    max_workers: 4
+    use_multiprocessing: false
+    
+  # Memory optimization
+  memory:
+    gc_interval_seconds: 300
+    clear_cache_on_low_memory: true
+    memory_limit_percent: 80
+    
+  # GPU acceleration
+  gpu:
+    enabled: true
+    memory_fraction: 0.8
+    allow_growth: true
+
+# Testing Configuration
+testing:
+  # Test settings
+  run_on_startup: false
+  verbose: true
+  coverage_threshold: 85
+  
+  # Test data
+  test_data_path: "tests/test_data/"
+  mock_enabled: true
